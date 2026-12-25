@@ -927,6 +927,7 @@ async fn the_sessions_model_and_effort_are_set_on_the_agent() -> Result<()> {
 /// The agent bills every request of a turn, so the total can pass the context limit.
 #[test_case(vec![UsageUpdate::new(42_000, 1_000_000)], 42_000; "the agent reports its context")]
 #[test_case(vec![], 1_107_534; "the agent only reports what it used")]
+#[test_case(vec![UsageUpdate::new(0, 1_000_000)], 1_107_534; "the agent only reports the size of its context")]
 #[tokio::test]
 async fn the_context_is_what_the_agent_holds_and_not_what_the_turn_used(
     context: Vec<UsageUpdate>,

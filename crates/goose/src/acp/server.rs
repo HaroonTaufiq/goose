@@ -230,7 +230,8 @@ const PROVIDER_CONFIG_STATUS_CHECK_CONCURRENCY: usize = 16;
 struct AgentStreamOutcome {
     was_cancelled: bool,
     output_token_limit_reached: bool,
-    usage: Option<oi_kit_providers::conversation::token_usage::Usage>,
+    /// What the turn used, when the session's usage holds the size of the context instead.
+    turn_usage: Option<oi_kit_providers::conversation::token_usage::Usage>,
 }
 
 /// Releases a registry entry if the task consuming an agent stream is dropped
@@ -2131,7 +2132,7 @@ impl AcpConnection {
         let mut chain_tracker = ToolChainTracker::default();
         let mut last_message_was_error = false;
         let mut context_limit = None;
-        let mut last_usage = None;
+        let mut turn_usage = None;
         let target = SessionTarget {
             session_id: session_id.to_string(),
             cancel_token: Some(cancel_token.clone()),
@@ -2207,7 +2208,7 @@ impl AcpConnection {
                     }
                 }
                 Ok(crate::agents::AgentEvent::Usage(usage)) => {
-                    last_usage = Some(usage.usage);
+                    turn_usage = usage.context_tokens.map(|_| usage.usage);
                     output_limit.reset();
                     // Both agent loops persist usage before emitting this event. A failed
                     // mid-turn update must not abort the turn; the end-of-turn update
@@ -2292,7 +2293,7 @@ impl AcpConnection {
         Ok(AgentStreamOutcome {
             was_cancelled,
             output_token_limit_reached,
-            usage: last_usage,
+            turn_usage,
         })
     }
 
@@ -2391,8 +2392,7 @@ impl AcpConnection {
             .await;
         let outcome = stream_result?;
         let mut session = usage_result?;
-        // What the turn used, which for an ACP agent is not what the session's context holds.
-        if let Some(usage) = outcome.usage {
+        if let Some(usage) = outcome.turn_usage {
             session.usage = usage;
         }
 
