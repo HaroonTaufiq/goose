@@ -290,13 +290,13 @@ export default function ChatInput({
   isSubmissionBusyRef.current = isSubmissionBusy;
   queueProcessingBlockedRef.current = queueProcessingBlocked;
 
-  const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>(
-    savedQueue?.messages ?? []
-  );
+  const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>(savedQueue?.messages ?? []);
   const queuePausedRef = useRef(savedQueue?.paused ?? false);
   const editingMessageIdRef = useRef<string | null>(null);
   const sendAfterStopMessageIdRef = useRef<string | null>(null);
   const sendNowInFlightMessageIdsRef = useRef<Set<string>>(new Set());
+  // Messages already handed over must not be saved on unmount, or they would be sent twice.
+  const sentMessageIdsRef = useRef<Set<string>>(new Set());
   const [sendNowInFlightMessageIds, setSendNowInFlightMessageIds] = useState<ReadonlySet<string>>(
     new Set()
   );
@@ -389,11 +389,13 @@ export default function ChatInput({
   }, [sessionId, workingDir]);
 
   useEffect(() => {
+    const sentMessageIds = sentMessageIdsRef.current;
     return () => {
       if (!sessionId) return;
-      if (queuedMessages.length > 0) {
+      const unsentMessages = queuedMessages.filter(({ id }) => !sentMessageIds.has(id));
+      if (unsentMessages.length > 0) {
         savedQueues.set(sessionId, {
-          messages: queuedMessages,
+          messages: unsentMessages,
           paused: queuePausedRef.current,
           lastInterruption,
         });
@@ -438,6 +440,7 @@ export default function ChatInput({
 
       if (shouldProcessQueue) {
         LocalMessageStorage.addMessage(messageToSend.content);
+        sentMessageIdsRef.current.add(messageToSend.id);
         handleSubmit({ msg: messageToSend.content, images: messageToSend.images });
         if (shouldSendAfterStop) {
           clearPendingSendAfterStop(messageToSend.id);
@@ -1371,6 +1374,7 @@ export default function ChatInput({
     if (!isSubmissionBusy) {
       setQueuedMessages((prev) => removeQueuedMessage(prev, messageId));
       LocalMessageStorage.addMessage(messageToSend.content);
+      sentMessageIdsRef.current.add(messageId);
       handleSubmit({ msg: messageToSend.content, images: messageToSend.images });
       return;
     }
@@ -1383,8 +1387,10 @@ export default function ChatInput({
       const wasQueuePausedBeforeSteer = queuePausedRef.current;
       pauseRemainingQueue();
       setSendNowInFlightMessage(messageId, true);
+      sentMessageIdsRef.current.add(messageId);
+      let steerAccepted = false;
       try {
-        const steerAccepted = await onSteerQueuedMessage({
+        steerAccepted = await onSteerQueuedMessage({
           msg: messageToSend.content,
           images: messageToSend.images,
         });
@@ -1404,6 +1410,7 @@ export default function ChatInput({
           return;
         }
       } finally {
+        if (!steerAccepted) sentMessageIdsRef.current.delete(messageId);
         setSendNowInFlightMessage(messageId, false);
       }
 
@@ -1417,6 +1424,7 @@ export default function ChatInput({
           return newQueue;
         });
         LocalMessageStorage.addMessage(messageToSend.content);
+        sentMessageIdsRef.current.add(messageId);
         handleSubmit({ msg: messageToSend.content, images: messageToSend.images });
         return;
       }
@@ -1441,6 +1449,7 @@ export default function ChatInput({
     if (!isSubmissionBusy && !queueProcessingBlocked && queuedMessages.length > 0) {
       const nextMessage = queuedMessages[0];
       LocalMessageStorage.addMessage(nextMessage.content);
+      sentMessageIdsRef.current.add(nextMessage.id);
       handleSubmit({ msg: nextMessage.content, images: nextMessage.images });
       setQueuedMessages((prev) => {
         const newQueue = prev.slice(1);

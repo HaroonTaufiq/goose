@@ -20,6 +20,7 @@ vi.mock('./bottom_menu/BottomMenuExtensionSelection', () => ({
 }));
 
 const handleSubmit = vi.fn();
+const steer = vi.fn();
 
 function composer(sessionId: string, running: boolean) {
   return (
@@ -30,6 +31,7 @@ function composer(sessionId: string, running: boolean) {
           chatState={ChatState.Idle}
           hasActiveRun={running}
           handleSubmit={handleSubmit}
+          onSteerQueuedMessage={steer}
           setView={vi.fn()}
           workingDir="/workspace"
           onWorkingDirChange={vi.fn()}
@@ -49,6 +51,7 @@ async function queueInRunningChat(sessionId: string, text: string) {
 describe('ChatInput message queue', () => {
   beforeEach(() => {
     handleSubmit.mockClear();
+    steer.mockReset();
     vi.stubGlobal('appConfig', { get: () => undefined });
     vi.stubGlobal(
       'ResizeObserver',
@@ -87,6 +90,18 @@ describe('ChatInput message queue', () => {
       expect(handleSubmit).toHaveBeenCalledWith({ msg: 'then commit', images: [] })
     );
     expect(handleSubmit).toHaveBeenCalledOnce();
+  });
+
+  it('does not send a message again when its chat is unmounted while sending it now', async () => {
+    steer.mockReturnValue(new Promise(() => {}));
+    const chat = await queueInRunningChat('steering', 'use the new API');
+    await userEvent.click(screen.getByTitle(/send this message now/i));
+    expect(steer).toHaveBeenCalledOnce();
+    chat.unmount();
+
+    render(composer('steering', false));
+    expect(screen.queryByText('use the new API')).not.toBeInTheDocument();
+    expect(handleSubmit).not.toHaveBeenCalled();
   });
 
   it('does not show a queued message in another chat', async () => {
