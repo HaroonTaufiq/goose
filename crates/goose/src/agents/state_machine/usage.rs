@@ -58,11 +58,15 @@ pub(super) async fn record(
     compaction: bool,
 ) -> Result<()> {
     let ledger = MessageUsage::from_provider_usage(usage, compaction);
+    let current = TokenUsage {
+        total_tokens: usage.context_tokens.or(usage.usage.total_tokens),
+        ..usage.usage
+    };
     session_manager
         .record_usage_metrics(
             &session.id,
             session.schedule_id.clone(),
-            usage.usage,
+            current,
             &usage.model,
             &ledger,
         )

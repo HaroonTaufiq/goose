@@ -8,7 +8,7 @@ use agent_client_protocol::schema::v1::{
     AgentCapabilities, ContentChunk, CurrentModeUpdate, PermissionOption, PermissionOptionKind,
     RequestPermissionRequest, SessionConfigOption, SessionConfigOptionCategory,
     SessionConfigSelectOption, SessionMode, SessionModeId, SessionModeState, SessionUpdate,
-    StopReason, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
+    StopReason, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind, Usage,
     UsageUpdate,
 };
 use anyhow::Result;
@@ -921,6 +921,44 @@ async fn the_sessions_model_and_effort_are_set_on_the_agent() -> Result<()> {
         .await?;
     assert!(report.provider_manages_context);
     assert_eq!(report.model.context_limit, 200_000);
+    Ok(())
+}
+
+/// The agent bills every request of a turn, so the total can pass the context limit.
+#[test_case(vec![UsageUpdate::new(42_000, 1_000_000)], 42_000; "the agent reports its context")]
+#[test_case(vec![], 1_107_534; "the agent only reports what it used")]
+#[tokio::test]
+async fn the_context_is_what_the_agent_holds_and_not_what_the_turn_used(
+    context: Vec<UsageUpdate>,
+    expected: i64,
+) -> Result<()> {
+    let mut steps: Vec<Step> = context
+        .into_iter()
+        .map(|usage| Step::Update(SessionUpdate::UsageUpdate(usage)))
+        .collect();
+    steps.push(says("ok"));
+    steps.push(Step::End(
+        StopReason::EndTurn,
+        Some(Usage::new(1_107_534, 1_083_210, 24_324)),
+    ));
+    let harness = Harness::open(Setup {
+        mock: MockAgent {
+            prompts: vec![steps],
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .await?;
+
+    harness.run("go").await?;
+
+    let session = harness
+        .services
+        .session_manager
+        .get_session(&harness.session_id, false)
+        .await?;
+    assert_eq!(session.usage.total_tokens, Some(expected));
+    assert_eq!(session.accumulated_usage.total_tokens, Some(1_107_534));
     Ok(())
 }
 

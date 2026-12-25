@@ -8,7 +8,7 @@ use agent_client_protocol::schema::v1::{
     PromptRequest, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
     SessionConfigOptionValue, SessionConfigSelectOption, SessionConfigSelectOptions, SessionId,
     SessionInfo, SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, StopReason,
-    TextContent, ToolCallStatus, UsageUpdate,
+    TextContent, ToolCallStatus, Usage, UsageUpdate,
 };
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{Agent, ByteStreams, Client, ConnectionTo, ErrorCode};
@@ -1144,9 +1144,18 @@ fn test_session_on_an_acp_agent_is_served_by_the_agent() {
                 select_option("effort", &["default", "high"]),
             ],
             opening_updates: vec![SessionUpdate::UsageUpdate(UsageUpdate::new(1_000, 123_456))],
-            prompts: vec![vec![Step::Update(SessionUpdate::AgentMessageChunk(
-                ContentChunk::new("hello from the agent".into()),
-            ))]],
+            prompts: vec![vec![
+                Step::Update(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                    "hello from the agent".into(),
+                ))),
+                Step::Update(SessionUpdate::UsageUpdate(UsageUpdate::new(
+                    42_000, 123_456,
+                ))),
+                Step::End(
+                    StopReason::EndTurn,
+                    Some(Usage::new(1_107_534, 1_083_210, 24_324)),
+                ),
+            ]],
             ..Default::default()
         }
         .start();
@@ -1238,7 +1247,18 @@ fn test_session_on_an_acp_agent_is_served_by_the_agent() {
                         .block_task()
                         .await?;
                     assert_eq!(response.stop_reason, StopReason::EndTurn);
+                    assert_eq!(
+                        response.usage,
+                        Some(Usage::new(1_107_534, 1_083_210, 24_324))
+                    );
                     assert_eq!(mock.received("session/prompt").len(), 1);
+                    let mut context_used = None;
+                    while let Ok(update) = updates.try_recv() {
+                        if let SessionUpdate::UsageUpdate(usage) = update {
+                            context_used = Some(usage.used);
+                        }
+                    }
+                    assert_eq!(context_used, Some(42_000));
 
                     let response = cx
                         .send_request(SetSessionConfigOptionRequest::new(session, "model", "opus"))

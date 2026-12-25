@@ -8,6 +8,10 @@ use serde_json::{Map, Value};
 pub struct ProviderUsage {
     pub model: String,
     pub usage: Usage,
+    /// Tokens in the context window after this call, for a provider whose `usage` covers
+    /// several requests and so cannot be read as the size of the context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stats: Option<ProviderStats>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,6 +63,7 @@ impl ProviderUsage {
         Self {
             model,
             usage,
+            context_tokens: None,
             stats: None,
             cost: None,
             cost_source: None,

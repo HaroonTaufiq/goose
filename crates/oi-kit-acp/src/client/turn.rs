@@ -273,7 +273,10 @@ where
                             ..Default::default()
                         };
                         effects.extend(usage.map(|usage| {
-                            let usage = ProviderUsage::new(self.model.clone(), usage);
+                            let mut usage = ProviderUsage::new(self.model.clone(), usage);
+                            let snapshot = self.agent.snapshot();
+                            usage.context_tokens =
+                                (snapshot.context_size > 0).then_some(snapshot.context_used as i64);
                             E::record_usage(usage.with_stats(stats))
                         }));
                         effects.extend(completed(&ids, &stop_reason));
