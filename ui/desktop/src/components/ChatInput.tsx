@@ -77,6 +77,16 @@ type ChatInputLiveVoice = Pick<LiveVoiceController, 'phase' | 'muted' | 'stop' |
   start: () => Promise<void>;
 };
 
+interface SavedQueue {
+  messages: QueuedMessage[];
+  paused: boolean;
+  lastInterruption: string | null;
+}
+
+// A chat can be unmounted while it is still running, for example to make room for
+// another one, so its queue is kept here until it is mounted again.
+const savedQueues = new Map<string, SavedQueue>();
+
 const moveQueuedMessageToFront = (
   messages: QueuedMessage[],
   messageId: string
@@ -272,21 +282,27 @@ export default function ChatInput({
   const isSubmissionBusyRef = useRef(isSubmissionBusy);
   const composerDir = useMemo(() => getTextDirection(displayValue) ?? undefined, [displayValue]);
   const queueProcessingBlockedRef = useRef(queueProcessingBlocked);
-  const wasSubmissionBusyRef = useRef(isSubmissionBusy);
+  const [savedQueue] = useState(() => (sessionId ? savedQueues.get(sessionId) : undefined));
+  // The run may have ended while the chat was unmounted, so a restored queue counts as
+  // waiting for it.
+  const wasSubmissionBusyRef = useRef(isSubmissionBusy || savedQueue !== undefined);
   const wasQueueProcessingBlockedRef = useRef(queueProcessingBlocked);
   isSubmissionBusyRef.current = isSubmissionBusy;
   queueProcessingBlockedRef.current = queueProcessingBlocked;
 
-  // Queue functionality - ephemeral, only exists in memory for this chat instance
-  const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
-  const queuePausedRef = useRef(false);
+  const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>(
+    savedQueue?.messages ?? []
+  );
+  const queuePausedRef = useRef(savedQueue?.paused ?? false);
   const editingMessageIdRef = useRef<string | null>(null);
   const sendAfterStopMessageIdRef = useRef<string | null>(null);
   const sendNowInFlightMessageIdsRef = useRef<Set<string>>(new Set());
   const [sendNowInFlightMessageIds, setSendNowInFlightMessageIds] = useState<ReadonlySet<string>>(
     new Set()
   );
-  const [lastInterruption, setLastInterruption] = useState<string | null>(null);
+  const [lastInterruption, setLastInterruption] = useState<string | null>(
+    savedQueue?.lastInterruption ?? null
+  );
 
   const setSendNowInFlightMessage = useCallback((messageId: string, isInFlight: boolean) => {
     const nextMessageIds = new Set(sendNowInFlightMessageIdsRef.current);
@@ -372,35 +388,20 @@ export default function ChatInput({
     setWorkingDirOverride(null);
   }, [sessionId, workingDir]);
 
-  // Save queue state (paused/interrupted) to storage
-  useEffect(() => {
-    try {
-      window.sessionStorage.setItem('goose-queue-paused', JSON.stringify(queuePausedRef.current));
-    } catch (error) {
-      console.error('Error saving queue pause state:', error);
-    }
-  }, [queuedMessages]); // Save when queue changes
-
-  useEffect(() => {
-    try {
-      window.sessionStorage.setItem('goose-queue-interruption', JSON.stringify(lastInterruption));
-    } catch (error) {
-      console.error('Error saving queue interruption state:', error);
-    }
-  }, [lastInterruption]);
-
-  // Cleanup effect - save final state on component unmount
   useEffect(() => {
     return () => {
-      // Save final queue state when component unmounts
-      try {
-        window.sessionStorage.setItem('goose-queue-paused', JSON.stringify(queuePausedRef.current));
-        window.sessionStorage.setItem('goose-queue-interruption', JSON.stringify(lastInterruption));
-      } catch (error) {
-        console.error('Error saving queue state on unmount:', error);
+      if (!sessionId) return;
+      if (queuedMessages.length > 0) {
+        savedQueues.set(sessionId, {
+          messages: queuedMessages,
+          paused: queuePausedRef.current,
+          lastInterruption,
+        });
+      } else {
+        savedQueues.delete(sessionId);
       }
     };
-  }, [lastInterruption]); // Include lastInterruption in dependency array
+  }, [sessionId, queuedMessages, lastInterruption]);
 
   // Queue processing
   useEffect(() => {
